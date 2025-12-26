@@ -1,21 +1,8 @@
-// This file is part of Substrate.
-
-// Copyright (C) Parity Technologies (UK) Ltd.
+// Copyright (C) QF Network, 2025.
+// Copyright (C) Parity Technologies (UK) Ltd., until 2025.
 // SPDX-License-Identifier: Apache-2.0
 
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// 	http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-//! Primitives for Aura.
+//! Primitives for SPIN.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
@@ -35,14 +22,14 @@ pub mod sr25519 {
 	}
 
 	sp_application_crypto::with_pair! {
-		/// An Aura authority keypair using S/R 25519 as its crypto.
+		/// A SPIN authority keypair using S/R 25519 as its crypto.
 		pub type AuthorityPair = app_sr25519::Pair;
 	}
 
-	/// An Aura authority signature using S/R 25519 as its crypto.
+	/// A SPIN authority signature using S/R 25519 as its crypto.
 	pub type AuthoritySignature = app_sr25519::Signature;
 
-	/// An Aura authority identifier using S/R 25519 as its crypto.
+	/// A SPIN authority identifier using S/R 25519 as its crypto.
 	pub type AuthorityId = app_sr25519::Public;
 }
 
@@ -53,26 +40,32 @@ pub mod ed25519 {
 	}
 
 	sp_application_crypto::with_pair! {
-		/// An Aura authority keypair using Ed25519 as its crypto.
+		/// A SPIN authority keypair using Ed25519 as its crypto.
 		pub type AuthorityPair = app_ed25519::Pair;
 	}
 
-	/// An Aura authority signature using Ed25519 as its crypto.
+	/// A SPIN authority signature using Ed25519 as its crypto.
 	pub type AuthoritySignature = app_ed25519::Signature;
 
-	/// An Aura authority identifier using Ed25519 as its crypto.
+	/// A SPIN authority identifier using Ed25519 as its crypto.
 	pub type AuthorityId = app_ed25519::Public;
 }
 
 pub use sp_consensus_slots::{Slot, SlotDuration};
 
-/// The `ConsensusEngineId` of AuRa.
-pub const AURA_ENGINE_ID: ConsensusEngineId = [b'a', b'u', b'r', b'a'];
+/// The `ConsensusEngineId` of SPIN.
+pub const SPIN_ENGINE_ID: ConsensusEngineId = *b"spin";
 
 /// The index of an authority.
 pub type AuthorityIndex = u32;
 
-/// An consensus log item for Aura.
+/// The length of the session.
+pub type SessionLength<BlockNumber> = BlockNumber;
+
+/// Auxilary data for SPIN
+pub type SpinAuxData<A, BlockNumber> = (Vec<A>, SessionLength<BlockNumber>);
+
+/// An consensus log item for SPIN.
 #[derive(Decode, Encode)]
 pub enum ConsensusLog<AuthorityId: Codec> {
 	/// The authorities have changed.
@@ -84,14 +77,14 @@ pub enum ConsensusLog<AuthorityId: Codec> {
 }
 
 sp_api::decl_runtime_apis! {
-	/// API necessary for block authorship with aura.
-	pub trait AuraApi<AuthorityId: Codec> {
-		/// Returns the slot duration for Aura.
+	/// API necessary for block authorship with SPIN.
+	pub trait SpinApi<AuthorityId: Codec, BlockNumber: sp_runtime::traits::BlockNumber> {
+		/// Returns the slot duration for SPIN.
 		///
 		/// Currently, only the value provided by this type at genesis will be used.
 		fn slot_duration() -> SlotDuration;
 
 		/// Return the current set of authorities.
-		fn authorities() -> Vec<AuthorityId>;
+		fn aux_data() -> SpinAuxData<AuthorityId, BlockNumber>;
 	}
 }

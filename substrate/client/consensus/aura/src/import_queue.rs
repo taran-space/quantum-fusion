@@ -1,30 +1,17 @@
-// This file is part of Substrate.
+// Copyright (C) QF Network, 2025.
+// Copyright (C) Parity Technologies (UK) Ltd., until 2025.
+// SPDX-License-Identifier: Apache-2.0
 
-// Copyright (C) Parity Technologies (UK) Ltd.
-// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
-
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU General Public License for more details.
-
-// You should have received a copy of the GNU General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-//! Module implementing the logic for verifying and importing AuRa blocks.
+//! Module implementing the logic for verifying and importing SPIN blocks.
 
 use crate::{
-	authorities, standalone::SealVerificationError, AuthorityId, CompatibilityMode, Error,
-	LOG_TARGET,
+	aux_data, standalone::SealVerificationError, AuthorityId, CompatibilityMode, Error,
+	SpinAuxData, LOG_TARGET,
 };
 use codec::Codec;
 use log::{debug, info, trace};
 use prometheus_endpoint::Registry;
+use qfp_consensus_spin::{inherents::SpinInherentData, SpinApi};
 use sc_client_api::{backend::AuxStore, BlockOf, UsageProvider};
 use sc_consensus::{
 	block_import::{BlockImport, BlockImportParams, ForkChoiceStrategy},
@@ -36,7 +23,6 @@ use sp_api::{ApiExt, ProvideRuntimeApi};
 use sp_block_builder::BlockBuilder as BlockBuilderApi;
 use sp_blockchain::HeaderBackend;
 use sp_consensus::Error as ConsensusError;
-use sp_consensus_aura::{inherents::AuraInherentData, AuraApi};
 use sp_consensus_slots::Slot;
 use sp_core::crypto::Pair;
 use sp_inherents::{CreateInherentDataProviders, InherentDataProvider as _};
@@ -46,17 +32,17 @@ use sp_runtime::{
 };
 use std::{fmt::Debug, marker::PhantomData, sync::Arc};
 
-/// check a header has been signed by the right key. If the slot is too far in the future, an error
-/// will be returned. If it's successful, returns the pre-header and the digest item
-/// containing the seal.
+/// check a header has been signed by the right key. If the slot is too far in
+/// the future, an error will be returned. If it's successful, returns the
+/// pre-header and the digest item containing the seal.
 ///
-/// This digest item will always return `Some` when used with `as_aura_seal`.
+/// This digest item will always return `Some` when used with `as_spin_seal`.
 fn check_header<C, B: BlockT, P: Pair>(
 	client: &C,
 	slot_now: Slot,
 	header: B::Header,
 	hash: B::Hash,
-	authorities: &[AuthorityId<P>],
+	aux_data: &SpinAuxData<AuthorityId<P>, NumberFor<B>>,
 	check_for_equivocation: CheckForEquivocation,
 ) -> Result<CheckedHeader<B::Header, (Slot, DigestItem)>, Error<B>>
 where
@@ -65,11 +51,13 @@ where
 	C: sc_client_api::backend::AuxStore,
 {
 	let check_result =
-		crate::standalone::check_header_slot_and_seal::<B, P>(slot_now, header, authorities);
+		crate::standalone::check_header_slot_and_seal::<B, P>(slot_now, header, aux_data);
 
 	match check_result {
 		Ok((header, slot, seal)) => {
-			let expected_author = crate::standalone::slot_author::<P>(slot, &authorities);
+			let (authorities, session_index) = aux_data;
+			let expected_author =
+				crate::standalone::slot_author::<B, P>(slot, *session_index, &authorities);
 			let should_equiv_check = check_for_equivocation.check_for_equivocation();
 			if let (true, Some(expected)) = (should_equiv_check, expected_author) {
 				if let Some(equivocation_proof) =
@@ -98,8 +86,8 @@ where
 	}
 }
 
-/// A verifier for Aura blocks.
-pub struct AuraVerifier<C, P, CIDP, N> {
+/// A verifier for SPIN blocks.
+pub struct SpinVerifier<C, P, CIDP, N> {
 	client: Arc<C>,
 	create_inherent_data_providers: CIDP,
 	check_for_equivocation: CheckForEquivocation,
@@ -108,7 +96,7 @@ pub struct AuraVerifier<C, P, CIDP, N> {
 	_phantom: PhantomData<fn() -> P>,
 }
 
-impl<C, P, CIDP, N> AuraVerifier<C, P, CIDP, N> {
+impl<C, P, CIDP, N> SpinVerifier<C, P, CIDP, N> {
 	pub(crate) fn new(
 		client: Arc<C>,
 		create_inherent_data_providers: CIDP,
@@ -127,7 +115,7 @@ impl<C, P, CIDP, N> AuraVerifier<C, P, CIDP, N> {
 	}
 }
 
-impl<C, P, CIDP, N> AuraVerifier<C, P, CIDP, N>
+impl<C, P, CIDP, N> SpinVerifier<C, P, CIDP, N>
 where
 	CIDP: Send,
 {
@@ -163,10 +151,10 @@ where
 }
 
 #[async_trait::async_trait]
-impl<B: BlockT, C, P, CIDP> Verifier<B> for AuraVerifier<C, P, CIDP, NumberFor<B>>
+impl<B: BlockT, C, P, CIDP> Verifier<B> for SpinVerifier<C, P, CIDP, NumberFor<B>>
 where
 	C: ProvideRuntimeApi<B> + Send + Sync + sc_client_api::backend::AuxStore,
-	C::Api: BlockBuilderApi<B> + AuraApi<B, AuthorityId<P>> + ApiExt<B>,
+	C::Api: BlockBuilderApi<B> + SpinApi<B, AuthorityId<P>, NumberFor<B>> + ApiExt<B>,
 	P: Pair,
 	P::Public: Codec + Debug,
 	P::Signature: Codec,
@@ -177,21 +165,23 @@ where
 		&self,
 		mut block: BlockImportParams<B>,
 	) -> Result<BlockImportParams<B>, String> {
-		// Skip checks that include execution, if being told so or when importing only state.
+		// Skip checks that include execution, if being told so or when importing only
+		// state.
 		//
-		// This is done for example when gap syncing and it is expected that the block after the gap
-		// was checked/chosen properly, e.g. by warp syncing to this block using a finality proof.
-		// Or when we are importing state only and can not verify the seal.
+		// This is done for example when gap syncing and it is expected that the block
+		// after the gap was checked/chosen properly, e.g. by warp syncing to this
+		// block using a finality proof. Or when we are importing state only and can
+		// not verify the seal.
 		if block.with_state() || block.state_action.skip_execution_checks() {
 			// When we are importing only the state of a block, it will be the best block.
 			block.fork_choice = Some(ForkChoiceStrategy::Custom(block.with_state()));
 
-			return Ok(block)
+			return Ok(block);
 		}
 
 		let hash = block.header.hash();
 		let parent_hash = *block.header.parent_hash();
-		let authorities = authorities(
+		let aux_data = aux_data(
 			self.client.as_ref(),
 			parent_hash,
 			*block.header.number(),
@@ -220,7 +210,7 @@ where
 			slot_now + 1,
 			block.header,
 			hash,
-			&authorities[..],
+			&aux_data,
 			self.check_for_equivocation,
 		)
 		.map_err(|e| e.to_string())?;
@@ -232,7 +222,7 @@ where
 				if let Some(inner_body) = block.body.take() {
 					let new_block = B::new(pre_header.clone(), inner_body);
 
-					inherent_data.aura_replace_inherent_data(slot);
+					inherent_data.spin_replace_inherent_data(slot);
 
 					// skip the inherents verification if the runtime API is old or not expected to
 					// exist.
@@ -260,7 +250,7 @@ where
 				telemetry!(
 					self.telemetry;
 					CONSENSUS_TRACE;
-					"aura.checked_and_importing";
+					"spin.checked_and_importing";
 					"pre_header" => ?pre_header,
 				);
 
@@ -276,7 +266,7 @@ where
 				telemetry!(
 					self.telemetry;
 					CONSENSUS_DEBUG;
-					"aura.header_too_far_in_future";
+					"spin.header_too_far_in_future";
 					"hash" => ?hash,
 					"a" => ?a,
 					"b" => ?b,
@@ -335,7 +325,7 @@ pub struct ImportQueueParams<'a, Block: BlockT, I, C, S, CIDP> {
 	pub compatibility_mode: CompatibilityMode<NumberFor<Block>>,
 }
 
-/// Start an import queue for the Aura consensus algorithm.
+/// Start an import queue for the SPIN consensus algorithm.
 pub fn import_queue<P, Block, I, C, S, CIDP>(
 	ImportQueueParams {
 		block_import,
@@ -351,7 +341,8 @@ pub fn import_queue<P, Block, I, C, S, CIDP>(
 ) -> Result<DefaultImportQueue<Block>, sp_consensus::Error>
 where
 	Block: BlockT,
-	C::Api: BlockBuilderApi<Block> + AuraApi<Block, AuthorityId<P>> + ApiExt<Block>,
+	C::Api:
+		BlockBuilderApi<Block> + SpinApi<Block, AuthorityId<P>, NumberFor<Block>> + ApiExt<Block>,
 	C: 'static
 		+ ProvideRuntimeApi<Block>
 		+ BlockOf
@@ -395,7 +386,7 @@ pub struct BuildVerifierParams<C, CIDP, N> {
 	pub compatibility_mode: CompatibilityMode<N>,
 }
 
-/// Build the [`AuraVerifier`]
+/// Build the [`SpinVerifier`]
 pub fn build_verifier<P, C, CIDP, N>(
 	BuildVerifierParams {
 		client,
@@ -404,8 +395,8 @@ pub fn build_verifier<P, C, CIDP, N>(
 		telemetry,
 		compatibility_mode,
 	}: BuildVerifierParams<C, CIDP, N>,
-) -> AuraVerifier<C, P, CIDP, N> {
-	AuraVerifier::<_, P, _, _>::new(
+) -> SpinVerifier<C, P, CIDP, N> {
+	SpinVerifier::<_, P, _, _>::new(
 		client,
 		create_inherent_data_providers,
 		check_for_equivocation,

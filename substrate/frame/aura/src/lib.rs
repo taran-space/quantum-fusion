@@ -1,40 +1,6 @@
-// This file is part of Substrate.
-
-// Copyright (C) Parity Technologies (UK) Ltd.
+// Copyright (C) QF Network, 2025.
+// Copyright (C) Parity Technologies (UK) Ltd., until 2025.
 // SPDX-License-Identifier: Apache-2.0
-
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// 	http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-//! # Aura Module
-//!
-//! - [`Config`]
-//! - [`Pallet`]
-//!
-//! ## Overview
-//!
-//! The Aura module extends Aura consensus by managing offline reporting.
-//!
-//! ## Interface
-//!
-//! ### Public Functions
-//!
-//! - `slot_duration` - Determine the Aura slot-duration based on the Timestamp module
-//!   configuration.
-//!
-//! ## Related Modules
-//!
-//! - [Timestamp](../pallet_timestamp/index.html): The Timestamp module is used in Aura to track
-//! consensus rounds (via `slots`).
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
@@ -43,30 +9,34 @@ extern crate alloc;
 use alloc::vec::Vec;
 use codec::{Decode, Encode, MaxEncodedLen};
 use frame_support::{
+	pallet_prelude::*,
 	traits::{DisabledValidators, FindAuthor, Get, OnTimestampSet, OneSessionHandler},
 	BoundedSlice, BoundedVec, ConsensusEngineId, Parameter,
 };
+use frame_system::pallet_prelude::*;
 use log;
-use sp_consensus_aura::{AuthorityIndex, ConsensusLog, Slot, AURA_ENGINE_ID};
+use qfp_consensus_spin::{
+	AuthorityIndex, ConsensusLog, SessionLength as SessionLengthT, Slot, SpinAuxData,
+	SPIN_ENGINE_ID,
+};
 use sp_runtime::{
 	generic::DigestItem,
 	traits::{IsMember, Member, SaturatedConversion, Saturating, Zero},
 	RuntimeAppPublic,
 };
 
-pub mod migrations;
 mod mock;
 mod tests;
 
 pub use pallet::*;
 
-const LOG_TARGET: &str = "runtime::aura";
+const LOG_TARGET: &str = "runtime::spin";
 
 /// A slot duration provider which infers the slot duration from the
-/// [`pallet_timestamp::Config::MinimumPeriod`] by multiplying it by two, to ensure
-/// that authors have the majority of their slot to author within.
+/// [`pallet_timestamp::Config::MinimumPeriod`] by multiplying it by two, to
+/// ensure that authors have the majority of their slot to author within.
 ///
-/// This was the default behavior of the Aura pallet and may be used for
+/// This was the default behavior of the SPIN pallet and may be used for
 /// backwards compatibility.
 pub struct MinimumPeriodTimesTwo<T>(core::marker::PhantomData<T>);
 
@@ -79,8 +49,6 @@ impl<T: pallet_timestamp::Config> Get<T::Moment> for MinimumPeriodTimesTwo<T> {
 #[frame_support::pallet]
 pub mod pallet {
 	use super::*;
-	use frame_support::pallet_prelude::*;
-	use frame_system::pallet_prelude::*;
 
 	#[pallet::config]
 	pub trait Config: pallet_timestamp::Config + frame_system::Config {
@@ -93,31 +61,39 @@ pub mod pallet {
 		/// The maximum number of authorities that the pallet can hold.
 		type MaxAuthorities: Get<u32>;
 
-		/// A way to check whether a given validator is disabled and should not be authoring blocks.
-		/// Blocks authored by a disabled validator will lead to a panic as part of this module's
-		/// initialization.
+		/// A way to check whether a given validator is disabled and should not
+		/// be authoring blocks. Blocks authored by a disabled validator will
+		/// lead to a panic as part of this module's initialization.
 		type DisabledValidators: DisabledValidators;
 
 		/// Whether to allow block authors to create multiple blocks per slot.
 		///
-		/// If this is `true`, the pallet will allow slots to stay the same across sequential
-		/// blocks. If this is `false`, the pallet will require that subsequent blocks always have
-		/// higher slots than previous ones.
+		/// If this is `true`, the pallet will allow slots to stay the same
+		/// across sequential blocks. If this is `false`, the pallet will
+		/// require that subsequent blocks always have higher slots than
+		/// previous ones.
 		///
-		/// Regardless of the setting of this storage value, the pallet will always enforce the
-		/// invariant that slots don't move backwards as the chain progresses.
+		/// Regardless of the setting of this storage value, the pallet will
+		/// always enforce the invariant that slots don't move backwards as
+		/// the chain progresses.
 		///
-		/// The typical value for this should be 'false' unless this pallet is being augmented by
-		/// another pallet which enforces some limitation on the number of blocks authors can create
-		/// using the same slot.
+		/// The typical value for this should be 'false' unless this pallet is
+		/// being augmented by another pallet which enforces some limitation
+		/// on the number of blocks authors can create using the same slot.
 		type AllowMultipleBlocksPerSlot: Get<bool>;
 
-		/// The slot duration Aura should run with, expressed in milliseconds.
-		/// The effective value of this type should not change while the chain is running.
+		/// The slot duration SPIN should run with, expressed in milliseconds.
+		/// The effective value of this type should not change while the chain
+		/// is running.
 		///
-		/// For backwards compatibility either use [`MinimumPeriodTimesTwo`] or a const.
+		/// For backwards compatibility either use [`MinimumPeriodTimesTwo`] or
+		/// a const.
 		#[pallet::constant]
 		type SlotDuration: Get<<Self as pallet_timestamp::Config>::Moment>;
+
+		/// Default session length in blocks.
+		#[pallet::constant]
+		type DefaultSessionLength: Get<SessionLengthT<BlockNumberFor<Self>>>;
 	}
 
 	#[pallet::pallet]
@@ -173,6 +149,13 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type CurrentSlot<T: Config> = StorageValue<_, Slot, ValueQuery>;
 
+	/// Session length in blocks
+	///
+	/// Selected leader produces blocks for `SessionLength` blocks.
+	#[pallet::storage]
+	pub type SessionLength<T: Config> =
+		StorageValue<_, SessionLengthT<BlockNumberFor<T>>, ValueQuery, T::DefaultSessionLength>;
+
 	#[pallet::genesis_config]
 	#[derive(frame_support::DefaultNoBound)]
 	pub struct GenesisConfig<T: Config> {
@@ -185,26 +168,63 @@ pub mod pallet {
 			Pallet::<T>::initialize_authorities(&self.authorities);
 		}
 	}
+
+	#[pallet::error]
+	pub enum Error<T> {
+		/// Zero session length.
+		SessionLengthZero,
+	}
+
+	#[pallet::event]
+	#[pallet::generate_deposit(pub(super) fn deposit_event)]
+	pub enum Event<T: Config> {
+		/// New session length set.
+		NewSessionLength(SessionLengthT<BlockNumberFor<T>>),
+	}
+
+	#[pallet::call]
+	impl<T: Config> Pallet<T> {
+		/// Set new session length.
+		///
+		/// Origin must be root.
+		#[pallet::call_index(0)]
+		#[pallet::weight(T::DbWeight::get().reads_writes(0, 1))]
+		pub fn set_session_length(
+			origin: OriginFor<T>,
+			session_len: SessionLengthT<BlockNumberFor<T>>,
+		) -> DispatchResult {
+			ensure_root(origin)?;
+
+			// Ensure the session length is not zero.
+			ensure!(!session_len.is_zero(), Error::<T>::SessionLengthZero);
+
+			SessionLength::<T>::put(session_len);
+
+			Self::deposit_event(Event::NewSessionLength(session_len));
+
+			Ok(())
+		}
+	}
 }
 
 impl<T: Config> Pallet<T> {
 	/// Change authorities.
 	///
 	/// The storage will be applied immediately.
-	/// And aura consensus log will be appended to block's log.
+	/// And SPIN consensus log will be appended to block's log.
 	///
 	/// This is a no-op if `new` is empty.
 	pub fn change_authorities(new: BoundedVec<T::AuthorityId, T::MaxAuthorities>) {
 		if new.is_empty() {
 			log::warn!(target: LOG_TARGET, "Ignoring empty authority change.");
 
-			return
+			return;
 		}
 
 		<Authorities<T>>::put(&new);
 
 		let log = DigestItem::Consensus(
-			AURA_ENGINE_ID,
+			SPIN_ENGINE_ID,
 			ConsensusLog::AuthoritiesChange(new.into_inner()).encode(),
 		);
 		<frame_system::Pallet<T>>::deposit_log(log);
@@ -234,29 +254,39 @@ impl<T: Config> Pallet<T> {
 		let digest = frame_system::Pallet::<T>::digest();
 		let pre_runtime_digests = digest.logs.iter().filter_map(|d| d.as_pre_runtime());
 		for (id, mut data) in pre_runtime_digests {
-			if id == AURA_ENGINE_ID {
-				return Slot::decode(&mut data).ok()
+			if id == SPIN_ENGINE_ID {
+				return Slot::decode(&mut data).ok();
 			}
 		}
 
 		None
 	}
 
-	/// Determine the Aura slot-duration based on the Timestamp module configuration.
+	/// Determine the SPIN slot-duration based on the Timestamp module
+	/// configuration.
 	pub fn slot_duration() -> T::Moment {
 		T::SlotDuration::get()
 	}
 
+	/// Auxiliary data for SPIN.
+	pub fn aux_data() -> SpinAuxData<T::AuthorityId, BlockNumberFor<T>> {
+		let authorities = Authorities::<T>::get();
+		let session_length = SessionLength::<T>::get();
+		(authorities.into_inner(), session_length)
+	}
+
 	/// Ensure the correctness of the state of this pallet.
 	///
-	/// This should be valid before or after each state transition of this pallet.
+	/// This should be valid before or after each state transition of this
+	/// pallet.
 	///
 	/// # Invariants
 	///
 	/// ## `CurrentSlot`
 	///
-	/// If we don't allow for multiple blocks per slot, then the current slot must be less than the
-	/// maximal slot number. Otherwise, it can be arbitrary.
+	/// If we don't allow for multiple blocks per slot, then the current slot
+	/// must be less than the maximal slot number. Otherwise, it can be
+	/// arbitrary.
 	///
 	/// ## `Authorities`
 	///
@@ -266,13 +296,14 @@ impl<T: Config> Pallet<T> {
 	///   is guarded by the type system.
 	#[cfg(any(test, feature = "try-runtime"))]
 	pub fn do_try_state() -> Result<(), sp_runtime::TryRuntimeError> {
-		// We don't have any guarantee that we are already after `on_initialize` and thus we have to
-		// check the current slot from the digest or take the last known slot.
+		// We don't have any guarantee that we are already after `on_initialize` and
+		// thus we have to check the current slot from the digest or take the last
+		// known slot.
 		let current_slot =
 			Self::current_slot_from_digests().unwrap_or_else(|| CurrentSlot::<T>::get());
 
-		// Check that the current slot is less than the maximal slot number, unless we allow for
-		// multiple blocks per slot.
+		// Check that the current slot is less than the maximal slot number, unless we
+		// allow for multiple blocks per slot.
 		if !T::AllowMultipleBlocksPerSlot::get() {
 			frame_support::ensure!(
 				current_slot < u64::MAX,
@@ -336,7 +367,7 @@ impl<T: Config> OneSessionHandler<T::AccountId> for Pallet<T> {
 
 	fn on_disabled(i: u32) {
 		let log = DigestItem::Consensus(
-			AURA_ENGINE_ID,
+			SPIN_ENGINE_ID,
 			ConsensusLog::<T::AuthorityId>::OnDisabled(i as AuthorityIndex).encode(),
 		);
 
@@ -350,10 +381,10 @@ impl<T: Config> FindAuthor<u32> for Pallet<T> {
 		I: 'a + IntoIterator<Item = (ConsensusEngineId, &'a [u8])>,
 	{
 		for (id, mut data) in digests.into_iter() {
-			if id == AURA_ENGINE_ID {
+			if id == SPIN_ENGINE_ID {
 				let slot = Slot::decode(&mut data).ok()?;
 				let author_index = *slot % Self::authorities_len() as u64;
-				return Some(author_index as u32)
+				return Some(author_index as u32);
 			}
 		}
 
@@ -361,8 +392,9 @@ impl<T: Config> FindAuthor<u32> for Pallet<T> {
 	}
 }
 
-/// We can not implement `FindAuthor` twice, because the compiler does not know if
-/// `u32 == T::AuthorityId` and thus, prevents us to implement the trait twice.
+/// We can not implement `FindAuthor` twice, because the compiler does not know
+/// if `u32 == T::AuthorityId` and thus, prevents us to implement the trait
+/// twice.
 #[doc(hidden)]
 pub struct FindAccountFromAuthorIndex<T, Inner>(core::marker::PhantomData<(T, Inner)>);
 
@@ -380,8 +412,8 @@ impl<T: Config, Inner: FindAuthor<u32>> FindAuthor<T::AuthorityId>
 	}
 }
 
-/// Find the authority ID of the Aura authority who authored the current block.
-pub type AuraAuthorId<T> = FindAccountFromAuthorIndex<T, Pallet<T>>;
+/// Find the authority ID of the SPIN authority who authored the current block.
+pub type SpinAuthorId<T> = FindAccountFromAuthorIndex<T, Pallet<T>>;
 
 impl<T: Config> IsMember<T::AuthorityId> for Pallet<T> {
 	fn is_member(authority_id: &T::AuthorityId) -> bool {
@@ -392,7 +424,7 @@ impl<T: Config> IsMember<T::AuthorityId> for Pallet<T> {
 impl<T: Config> OnTimestampSet<T::Moment> for Pallet<T> {
 	fn on_timestamp_set(moment: T::Moment) {
 		let slot_duration = Self::slot_duration();
-		assert!(!slot_duration.is_zero(), "Aura slot duration cannot be zero.");
+		assert!(!slot_duration.is_zero(), "SPIN slot duration cannot be zero.");
 
 		let timestamp_slot = moment / slot_duration;
 		let timestamp_slot = Slot::from(timestamp_slot.saturated_into::<u64>());
@@ -401,7 +433,7 @@ impl<T: Config> OnTimestampSet<T::Moment> for Pallet<T> {
 			CurrentSlot::<T>::get(),
 			timestamp_slot,
 			"Timestamp slot must match `CurrentSlot`. This likely means that the configured block \
-			time in the node and/or rest of the runtime is not compatible with Aura's \
+			time in the node and/or rest of the runtime is not compatible with SPIN's \
 			`SlotDuration`",
 		);
 	}

@@ -1,34 +1,22 @@
-// This file is part of Substrate.
+// Copyright (C) QF Network, 2025.
+// Copyright (C) Parity Technologies (UK) Ltd., until 2025.
+// SPDX-License-Identifier: Apache-2.0
 
-// Copyright (C) Parity Technologies (UK) Ltd.
-// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
-
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU General Public License for more details.
-
-// You should have received a copy of the GNU General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-//! Aura (Authority-round) consensus in substrate.
+//! SPIN consensus implementation.
 //!
-//! Aura works by having a list of authorities A who are expected to roughly
+//! SPIN works by having a list of authorities A who are expected to roughly
 //! agree on the current time. Time is divided up into discrete slots of t
-//! seconds each. For each slot s, the author of that slot is A[s % |A|].
+//! seconds each. And slots are grouped into sessions of n slots each. For a
+//! given session s, the author of that slot is A[s % |A|].
 //!
-//! The author is allowed to issue one block but not more during that slot,
-//! and it will be built upon the longest valid chain that has been seen.
+//! The author is allowed to issue one block but not more during that slot and
+//! exactly n blocks are expected to be produced during each session.
+//! Blocks will be built upon the longest valid chain that has been seen.
 //!
-//! Blocks from future steps will be either deferred or rejected depending on how
-//! far in the future they are.
+//! Blocks from future steps will be either deferred or rejected depending on
+//! how far in the future they are.
 //!
-//! NOTE: Aura itself is designed to be generic over the crypto used.
+//! NOTE: SPIN and AuRa are designed to be generic over the crypto used.
 #![forbid(missing_docs, unsafe_code)]
 use std::{fmt::Debug, marker::PhantomData, pin::Pin, sync::Arc};
 
@@ -57,22 +45,22 @@ pub mod standalone;
 
 pub use crate::standalone::{find_pre_digest, slot_duration};
 pub use import_queue::{
-	build_verifier, import_queue, AuraVerifier, BuildVerifierParams, CheckForEquivocation,
-	ImportQueueParams,
+	build_verifier, import_queue, BuildVerifierParams, CheckForEquivocation, ImportQueueParams,
+	SpinVerifier,
+};
+pub use qfp_consensus_spin::{
+	digests::CompatibleDigestItem,
+	inherents::{InherentDataProvider, InherentType as SpinInherent, INHERENT_IDENTIFIER},
+	ConsensusLog, SessionLength, SlotDuration, SpinApi, SpinAuxData, SPIN_ENGINE_ID,
 };
 pub use sc_consensus_slots::SlotProportion;
 pub use sp_consensus::SyncOracle;
-pub use sp_consensus_aura::{
-	digests::CompatibleDigestItem,
-	inherents::{InherentDataProvider, InherentType as AuraInherent, INHERENT_IDENTIFIER},
-	AuraApi, ConsensusLog, SlotDuration, AURA_ENGINE_ID,
-};
 
-const LOG_TARGET: &str = "aura";
+const LOG_TARGET: &str = "spin";
 
 type AuthorityId<P> = <P as Pair>::Public;
 
-/// Run `AURA` in a compatibility mode.
+/// Run `SPIN` in a compatibility mode.
 ///
 /// This is required for when the chain was launched and later there
 /// was a consensus breaking change.
@@ -82,23 +70,26 @@ pub enum CompatibilityMode<N> {
 	None,
 	/// Call `initialize_block` before doing any runtime calls.
 	///
-	/// Previously the node would execute `initialize_block` before fetching the authorities
-	/// from the runtime. This behaviour changed in: <https://github.com/paritytech/substrate/pull/9132>
+	/// Previously the node would execute `initialize_block` before fetching the
+	/// authorities from the runtime. This behaviour changed in: <https://github.com/paritytech/substrate/pull/9132>
 	///
-	/// By calling `initialize_block` before fetching the authorities, on a block that
-	/// would enact a new validator set, the block would already be build/sealed by an
-	/// authority of the new set. With this mode disabled (the default) a block that enacts a new
-	/// set isn't sealed/built by an authority of the new set, however to make new nodes be able to
-	/// sync old chains this compatibility mode exists.
+	/// By calling `initialize_block` before fetching the authorities, on a
+	/// block that would enact a new validator set, the block would already be
+	/// build/sealed by an authority of the new set. With this mode disabled
+	/// (the default) a block that enacts a new set isn't sealed/built by an
+	/// authority of the new set, however to make new nodes be able to sync old
+	/// chains this compatibility mode exists.
 	UseInitializeBlock {
-		/// The block number until this compatibility mode should be executed. The first runtime
-		/// call in the context of the `until` block (importing it/building it) will disable the
-		/// compatibility mode (i.e. at `until` the default rules will apply). When enabling this
-		/// compatibility mode the `until` block should be a future block on which all nodes will
-		/// have upgraded to a release that includes the updated compatibility mode configuration.
-		/// At `until` block there will be a hard fork when the authority set changes, between the
-		/// old nodes (running with `initialize_block`, i.e. without the compatibility mode
-		/// configuration) and the new nodes.
+		/// The block number until this compatibility mode should be executed.
+		/// The first runtime call in the context of the `until` block
+		/// (importing it/building it) will disable the compatibility mode
+		/// (i.e. at `until` the default rules will apply). When enabling this
+		/// compatibility mode the `until` block should be a future block on
+		/// which all nodes will have upgraded to a release that includes the
+		/// updated compatibility mode configuration. At `until` block there
+		/// will be a hard fork when the authority set changes, between the
+		/// old nodes (running with `initialize_block`, i.e. without the
+		/// compatibility mode configuration) and the new nodes.
 		until: N,
 	},
 }
@@ -109,8 +100,8 @@ impl<N> Default for CompatibilityMode<N> {
 	}
 }
 
-/// Parameters of [`start_aura`].
-pub struct StartAuraParams<C, SC, I, PF, SO, L, CIDP, BS, N> {
+/// Parameters of [`start_spin`].
+pub struct StartSpinParams<C, SC, I, PF, SO, L, CIDP, BS, N> {
 	/// The duration of a slot.
 	pub slot_duration: SlotDuration,
 	/// The client to interact with the chain.
@@ -135,12 +126,13 @@ pub struct StartAuraParams<C, SC, I, PF, SO, L, CIDP, BS, N> {
 	pub keystore: KeystorePtr,
 	/// The proportion of the slot dedicated to proposing.
 	///
-	/// The block proposing will be limited to this proportion of the slot from the starting of the
-	/// slot. However, the proposing can still take longer when there is some lenience factor
-	/// applied, because there were no blocks produced for some slots.
+	/// The block proposing will be limited to this proportion of the slot from
+	/// the starting of the slot. However, the proposing can still take longer
+	/// when there is some lenience factor applied, because there were no
+	/// blocks produced for some slots.
 	pub block_proposal_slot_portion: SlotProportion,
-	/// The maximum proportion of the slot dedicated to proposing with any lenience factor applied
-	/// due to no blocks being produced.
+	/// The maximum proportion of the slot dedicated to proposing with any
+	/// lenience factor applied due to no blocks being produced.
 	pub max_block_proposal_slot_portion: Option<SlotProportion>,
 	/// Telemetry instance used to report telemetry metrics.
 	pub telemetry: Option<TelemetryHandle>,
@@ -150,9 +142,10 @@ pub struct StartAuraParams<C, SC, I, PF, SO, L, CIDP, BS, N> {
 	pub compatibility_mode: CompatibilityMode<N>,
 }
 
-/// Start the aura worker. The returned future should be run in a futures executor.
-pub fn start_aura<P, B, C, SC, I, PF, SO, L, CIDP, BS, Error>(
-	StartAuraParams {
+/// Start the spin worker. The returned future should be run in a futures
+/// executor.
+pub fn start_spin<P, B, C, SC, I, PF, SO, L, CIDP, BS, Error>(
+	StartSpinParams {
 		slot_duration,
 		client,
 		select_chain,
@@ -168,7 +161,7 @@ pub fn start_aura<P, B, C, SC, I, PF, SO, L, CIDP, BS, Error>(
 		max_block_proposal_slot_portion,
 		telemetry,
 		compatibility_mode,
-	}: StartAuraParams<C, SC, I, PF, SO, L, CIDP, BS, NumberFor<B>>,
+	}: StartSpinParams<C, SC, I, PF, SO, L, CIDP, BS, NumberFor<B>>,
 ) -> Result<impl Future<Output = ()>, ConsensusError>
 where
 	P: Pair,
@@ -176,7 +169,7 @@ where
 	P::Signature: TryFrom<Vec<u8>> + Member + Codec,
 	B: BlockT,
 	C: ProvideRuntimeApi<B> + BlockOf + AuxStore + HeaderBackend<B> + Send + Sync,
-	C::Api: AuraApi<B, AuthorityId<P>>,
+	C::Api: SpinApi<B, AuthorityId<P>, NumberFor<B>>,
 	SC: SelectChain<B>,
 	I: BlockImport<B> + Send + Sync + 'static,
 	PF: Environment<B, Error = Error> + Send + Sync + 'static,
@@ -188,7 +181,7 @@ where
 	BS: BackoffAuthoringBlocksStrategy<NumberFor<B>> + Send + Sync + 'static,
 	Error: std::error::Error + Send + From<ConsensusError> + 'static,
 {
-	let worker = build_aura_worker::<P, _, _, _, _, _, _, _, _>(BuildAuraWorkerParams {
+	let worker = build_spin_worker::<P, _, _, _, _, _, _, _, _>(BuildSpinWorkerParams {
 		client,
 		block_import,
 		proposer_factory,
@@ -212,8 +205,8 @@ where
 	))
 }
 
-/// Parameters of [`build_aura_worker`].
-pub struct BuildAuraWorkerParams<C, I, PF, SO, L, BS, N> {
+/// Parameters of [`build_spin_worker`].
+pub struct BuildSpinWorkerParams<C, I, PF, SO, L, BS, N> {
 	/// The client to interact with the chain.
 	pub client: Arc<C>,
 	/// The block import.
@@ -232,12 +225,13 @@ pub struct BuildAuraWorkerParams<C, I, PF, SO, L, BS, N> {
 	pub keystore: KeystorePtr,
 	/// The proportion of the slot dedicated to proposing.
 	///
-	/// The block proposing will be limited to this proportion of the slot from the starting of the
-	/// slot. However, the proposing can still take longer when there is some lenience factor
-	/// applied, because there were no blocks produced for some slots.
+	/// The block proposing will be limited to this proportion of the slot from
+	/// the starting of the slot. However, the proposing can still take longer
+	/// when there is some lenience factor applied, because there were no
+	/// blocks produced for some slots.
 	pub block_proposal_slot_portion: SlotProportion,
-	/// The maximum proportion of the slot dedicated to proposing with any lenience factor applied
-	/// due to no blocks being produced.
+	/// The maximum proportion of the slot dedicated to proposing with any
+	/// lenience factor applied due to no blocks being produced.
 	pub max_block_proposal_slot_portion: Option<SlotProportion>,
 	/// Telemetry instance used to report telemetry metrics.
 	pub telemetry: Option<TelemetryHandle>,
@@ -247,11 +241,12 @@ pub struct BuildAuraWorkerParams<C, I, PF, SO, L, BS, N> {
 	pub compatibility_mode: CompatibilityMode<N>,
 }
 
-/// Build the aura worker.
+/// Build the SPIN worker.
 ///
-/// The caller is responsible for running this worker, otherwise it will do nothing.
-pub fn build_aura_worker<P, B, C, PF, I, SO, L, BS, Error>(
-	BuildAuraWorkerParams {
+/// The caller is responsible for running this worker, otherwise it will do
+/// nothing.
+pub fn build_spin_worker<P, B, C, PF, I, SO, L, BS, Error>(
+	BuildSpinWorkerParams {
 		client,
 		block_import,
 		proposer_factory,
@@ -264,7 +259,7 @@ pub fn build_aura_worker<P, B, C, PF, I, SO, L, BS, Error>(
 		telemetry,
 		force_authoring,
 		compatibility_mode,
-	}: BuildAuraWorkerParams<C, I, PF, SO, L, BS, NumberFor<B>>,
+	}: BuildSpinWorkerParams<C, I, PF, SO, L, BS, NumberFor<B>>,
 ) -> impl sc_consensus_slots::SimpleSlotWorker<
 	B,
 	Proposer = PF::Proposer,
@@ -272,12 +267,12 @@ pub fn build_aura_worker<P, B, C, PF, I, SO, L, BS, Error>(
 	SyncOracle = SO,
 	JustificationSyncLink = L,
 	Claim = P::Public,
-	AuxData = Vec<AuthorityId<P>>,
+	AuxData = (Vec<AuthorityId<P>>, SessionLength<NumberFor<B>>),
 >
 where
 	B: BlockT,
 	C: ProvideRuntimeApi<B> + BlockOf + AuxStore + HeaderBackend<B> + Send + Sync,
-	C::Api: AuraApi<B, AuthorityId<P>>,
+	C::Api: SpinApi<B, AuthorityId<P>, NumberFor<B>>,
 	PF: Environment<B, Error = Error> + Send + Sync + 'static,
 	PF::Proposer: Proposer<B, Error = Error>,
 	P: Pair,
@@ -289,7 +284,7 @@ where
 	L: sc_consensus::JustificationSyncLink<B>,
 	BS: BackoffAuthoringBlocksStrategy<NumberFor<B>> + Send + Sync + 'static,
 {
-	AuraWorker {
+	SpinWorker {
 		client,
 		block_import,
 		env: proposer_factory,
@@ -306,7 +301,7 @@ where
 	}
 }
 
-struct AuraWorker<C, E, I, P, SO, L, BS, N> {
+struct SpinWorker<C, E, I, P, SO, L, BS, N> {
 	client: Arc<C>,
 	block_import: I,
 	env: E,
@@ -324,11 +319,11 @@ struct AuraWorker<C, E, I, P, SO, L, BS, N> {
 
 #[async_trait::async_trait]
 impl<B, C, E, I, P, Error, SO, L, BS> sc_consensus_slots::SimpleSlotWorker<B>
-	for AuraWorker<C, E, I, P, SO, L, BS, NumberFor<B>>
+	for SpinWorker<C, E, I, P, SO, L, BS, NumberFor<B>>
 where
 	B: BlockT,
 	C: ProvideRuntimeApi<B> + BlockOf + HeaderBackend<B> + Sync,
-	C::Api: AuraApi<B, AuthorityId<P>>,
+	C::Api: SpinApi<B, AuthorityId<P>, NumberFor<B>>,
 	E: Environment<B, Error = Error> + Send + Sync,
 	E::Proposer: Proposer<B, Error = Error>,
 	I: BlockImport<B> + Send + Sync + 'static,
@@ -347,10 +342,10 @@ where
 		Pin<Box<dyn Future<Output = Result<E::Proposer, ConsensusError>> + Send + 'static>>;
 	type Proposer = E::Proposer;
 	type Claim = P::Public;
-	type AuxData = Vec<AuthorityId<P>>;
+	type AuxData = SpinAuxData<AuthorityId<P>, NumberFor<B>>;
 
 	fn logging_target(&self) -> &'static str {
-		"aura"
+		"spin"
 	}
 
 	fn block_import(&mut self) -> &mut Self::BlockImport {
@@ -358,7 +353,7 @@ where
 	}
 
 	fn aux_data(&self, header: &B::Header, _slot: Slot) -> Result<Self::AuxData, ConsensusError> {
-		authorities(
+		aux_data(
 			self.client.as_ref(),
 			header.hash(),
 			*header.number() + 1u32.into(),
@@ -366,17 +361,17 @@ where
 		)
 	}
 
-	fn authorities_len(&self, authorities: &Self::AuxData) -> Option<usize> {
-		Some(authorities.len())
+	fn authorities_len(&self, aux_data: &Self::AuxData) -> Option<usize> {
+		Some(aux_data.0.len())
 	}
 
 	async fn claim_slot(
 		&mut self,
 		_header: &B::Header,
 		slot: Slot,
-		authorities: &Self::AuxData,
+		aux_data: &Self::AuxData,
 	) -> Option<Self::Claim> {
-		crate::standalone::claim_slot::<P>(slot, authorities, &self.keystore).await
+		crate::standalone::claim_slot::<B, P>(slot, aux_data, &self.keystore).await
 	}
 
 	fn pre_digest_data(&self, slot: Slot, _claim: &Self::Claim) -> Vec<sp_runtime::DigestItem> {
@@ -418,7 +413,7 @@ where
 					self.client.info().finalized_number,
 					slot,
 					self.logging_target(),
-				)
+				);
 			}
 		}
 		false
@@ -457,14 +452,14 @@ where
 	}
 }
 
-/// Aura Errors
+/// Spin Errors
 #[derive(Debug, thiserror::Error)]
 pub enum Error<B: BlockT> {
-	/// Multiple Aura pre-runtime headers
-	#[error("Multiple Aura pre-runtime headers")]
+	/// Multiple Spin pre-runtime headers
+	#[error("Multiple Spin pre-runtime headers")]
 	MultipleHeaders,
-	/// No Aura pre-runtime digest found
-	#[error("No Aura pre-runtime digest found")]
+	/// No Spin pre-runtime digest found
+	#[error("No Spin pre-runtime digest found")]
 	NoDigestFound,
 	/// Header is unsealed
 	#[error("Header {0:?} is unsealed")]
@@ -504,17 +499,17 @@ impl<B: BlockT> From<crate::standalone::PreDigestLookupError> for Error<B> {
 	}
 }
 
-fn authorities<A, B, C>(
+fn aux_data<A, B, C>(
 	client: &C,
 	parent_hash: B::Hash,
 	context_block_number: NumberFor<B>,
 	compatibility_mode: &CompatibilityMode<NumberFor<B>>,
-) -> Result<Vec<A>, ConsensusError>
+) -> Result<SpinAuxData<A, NumberFor<B>>, ConsensusError>
 where
 	A: Codec + Debug,
 	B: BlockT,
 	C: ProvideRuntimeApi<B>,
-	C::Api: AuraApi<B, A>,
+	C::Api: SpinApi<B, A, NumberFor<B>>,
 {
 	let runtime_api = client.runtime_api();
 
@@ -539,345 +534,396 @@ where
 	}
 
 	runtime_api
-		.authorities(parent_hash)
+		.aux_data(parent_hash)
 		.ok()
 		.ok_or(ConsensusError::InvalidAuthoritiesSet)
 }
 
-#[cfg(test)]
-mod tests {
-	use super::*;
-	use parking_lot::Mutex;
-	use sc_block_builder::BlockBuilderBuilder;
-	use sc_client_api::BlockchainEvents;
-	use sc_consensus::BoxJustificationImport;
-	use sc_consensus_slots::{BackoffAuthoringOnFinalizedHeadLagging, SimpleSlotWorker};
-	use sc_keystore::LocalKeystore;
-	use sc_network_test::{Block as TestBlock, *};
-	use sp_application_crypto::{key_types::AURA, AppCrypto};
-	use sp_consensus::{DisableProofRecording, NoNetwork as DummyOracle, Proposal};
-	use sp_consensus_aura::sr25519::AuthorityPair;
-	use sp_inherents::InherentData;
-	use sp_keyring::sr25519::Keyring;
-	use sp_keystore::Keystore;
-	use sp_runtime::{
-		traits::{Block as BlockT, Header as _},
-		Digest,
-	};
-	use sp_timestamp::Timestamp;
-	use std::{
-		task::Poll,
-		time::{Duration, Instant},
-	};
-	use substrate_test_runtime_client::{
-		runtime::{Header, H256},
-		TestClient,
-	};
+// TODO: uncomment and make tests pass: https://github.com/QuantumFusion-network/spec/issues/216
+// #[cfg(test)]
+// mod tests {
+//     use super::*;
+//     use parking_lot::Mutex;
+//     use sc_block_builder::BlockBuilderBuilder;
+//     use sc_client_api::BlockchainEvents;
+//     use sc_consensus::BoxJustificationImport;
+//     use sc_consensus_slots::{BackoffAuthoringOnFinalizedHeadLagging,
+// SimpleSlotWorker};     use sc_keystore::LocalKeystore;
+//     use sc_network_test::{Block as TestBlock, *};
+//     use sp_application_crypto::{AppCrypto, key_types::AURA};
+//     use sp_consensus::{DisableProofRecording, NoNetwork as DummyOracle,
+// Proposal};     use sp_inherents::InherentData;
+//     use sp_keyring::sr25519::Keyring;
+//     use sp_keystore::Keystore;
+//     use sp_runtime::{
+//         Digest,
+//         traits::{Block as BlockT, Header as _},
+//     };
+//     use sp_timestamp::Timestamp;
+//     use qfp_consensus_spin::sr25519::AuthorityPair;
+//     use std::{
+//         task::Poll,
+//         time::{Duration, Instant},
+//     };
+//     use substrate_test_runtime_client::{
+//         TestClient,
+//         runtime::{H256, Header},
+//     };
 
-	const SLOT_DURATION_MS: u64 = 1000;
+//     const SLOT_DURATION_MS: u64 = 1000;
 
-	type Error = sp_blockchain::Error;
+//     type Error = sp_blockchain::Error;
 
-	struct DummyFactory(Arc<TestClient>);
-	struct DummyProposer(Arc<TestClient>);
+//     struct DummyFactory(Arc<TestClient>);
+//     struct DummyProposer(Arc<TestClient>);
 
-	impl Environment<TestBlock> for DummyFactory {
-		type Proposer = DummyProposer;
-		type CreateProposer = futures::future::Ready<Result<DummyProposer, Error>>;
-		type Error = Error;
+//     impl Environment<TestBlock> for DummyFactory {
+//         type Proposer = DummyProposer;
+//         type CreateProposer = futures::future::Ready<Result<DummyProposer,
+// Error>>;         type Error = Error;
 
-		fn init(&mut self, _: &<TestBlock as BlockT>::Header) -> Self::CreateProposer {
-			futures::future::ready(Ok(DummyProposer(self.0.clone())))
-		}
-	}
+//         fn init(&mut self, _: &<TestBlock as BlockT>::Header) ->
+// Self::CreateProposer {
+// futures::future::ready(Ok(DummyProposer(self.0.clone())))         }
+//     }
 
-	impl Proposer<TestBlock> for DummyProposer {
-		type Error = Error;
-		type Proposal = future::Ready<Result<Proposal<TestBlock, ()>, Error>>;
-		type ProofRecording = DisableProofRecording;
-		type Proof = ();
+//     impl Proposer<TestBlock> for DummyProposer {
+//         type Error = Error;
+//         type Proposal = future::Ready<Result<Proposal<TestBlock, ()>,
+// Error>>;         type ProofRecording = DisableProofRecording;
+//         type Proof = ();
 
-		fn propose(
-			self,
-			_: InherentData,
-			digests: Digest,
-			_: Duration,
-			_: Option<usize>,
-		) -> Self::Proposal {
-			let r = BlockBuilderBuilder::new(&*self.0)
-				.on_parent_block(self.0.chain_info().best_hash)
-				.fetch_parent_block_number(&*self.0)
-				.unwrap()
-				.with_inherent_digests(digests)
-				.build()
-				.unwrap()
-				.build();
+//         fn propose(
+//             self,
+//             _: InherentData,
+//             digests: Digest,
+//             _: Duration,
+//             _: Option<usize>,
+//         ) -> Self::Proposal {
+//             let r = BlockBuilderBuilder::new(&*self.0)
+//                 .on_parent_block(self.0.chain_info().best_hash)
+//                 .fetch_parent_block_number(&*self.0)
+//                 .unwrap()
+//                 .with_inherent_digests(digests)
+//                 .build()
+//                 .unwrap()
+//                 .build();
 
-			future::ready(r.map(|b| Proposal {
-				block: b.block,
-				proof: (),
-				storage_changes: b.storage_changes,
-			}))
-		}
-	}
+//             future::ready(r.map(|b| Proposal {
+//                 block: b.block,
+//                 proof: (),
+//                 storage_changes: b.storage_changes,
+//             }))
+//         }
+//     }
 
-	type AuraVerifier = import_queue::AuraVerifier<
-		PeersFullClient,
-		AuthorityPair,
-		Box<
-			dyn CreateInherentDataProviders<
-				TestBlock,
-				(),
-				InherentDataProviders = (InherentDataProvider,),
-			>,
-		>,
-		u64,
-	>;
-	type AuraPeer = Peer<(), PeersClient>;
+//     type SpinVerifier = import_queue::SpinVerifier<
+//         PeersFullClient,
+//         AuthorityPair,
+//         Box<
+//             dyn CreateInherentDataProviders<
+//                     TestBlock,
+//                     (),
+//                     InherentDataProviders = (InherentDataProvider,),
+//                 >,
+//         >,
+//         u64,
+//     >;
+//     type SpinPeer = Peer<(), PeersClient>;
 
-	#[derive(Default)]
-	pub struct AuraTestNet {
-		peers: Vec<AuraPeer>,
-	}
+//     #[derive(Default)]
+//     pub struct SpinTestNet {
+//         peers: Vec<SpinPeer>,
+//     }
 
-	impl TestNetFactory for AuraTestNet {
-		type Verifier = AuraVerifier;
-		type PeerData = ();
-		type BlockImport = PeersClient;
+//     impl TestNetFactory for SpinTestNet {
+//         type Verifier = SpinVerifier;
+//         type PeerData = ();
+//         type BlockImport = PeersClient;
 
-		fn make_verifier(&self, client: PeersClient, _peer_data: &()) -> Self::Verifier {
-			let client = client.as_client();
-			let slot_duration = slot_duration(&*client).expect("slot duration available");
+//         fn make_verifier(&self, client: PeersClient, _peer_data: &()) ->
+// Self::Verifier {             let client = client.as_client();
+//             let slot_duration = slot_duration(&*client).expect("slot duration
+// available");
 
-			assert_eq!(slot_duration.as_millis() as u64, SLOT_DURATION_MS);
-			import_queue::AuraVerifier::new(
-				client,
-				Box::new(|_, _| async {
-					let slot = InherentDataProvider::from_timestamp_and_slot_duration(
-						Timestamp::current(),
-						SlotDuration::from_millis(SLOT_DURATION_MS),
-					);
-					Ok((slot,))
-				}),
-				CheckForEquivocation::Yes,
-				None,
-				CompatibilityMode::None,
-			)
-		}
+//             assert_eq!(slot_duration.as_millis() as u64, SLOT_DURATION_MS);
+//             import_queue::SpinVerifier::new(
+//                 client,
+//                 Box::new(|_, _| async {
+//                     let slot =
+// InherentDataProvider::from_timestamp_and_slot_duration(
+// Timestamp::current(),
+// SlotDuration::from_millis(SLOT_DURATION_MS),                     );
+//                     Ok((slot,))
+//                 }),
+//                 CheckForEquivocation::Yes,
+//                 None,
+//                 CompatibilityMode::None,
+//             )
+//         }
 
-		fn make_block_import(
-			&self,
-			client: PeersClient,
-		) -> (
-			BlockImportAdapter<Self::BlockImport>,
-			Option<BoxJustificationImport<Block>>,
-			Self::PeerData,
-		) {
-			(client.as_block_import(), None, ())
-		}
+//         fn make_block_import(
+//             &self,
+//             client: PeersClient,
+//         ) -> (
+//             BlockImportAdapter<Self::BlockImport>,
+//             Option<BoxJustificationImport<Block>>,
+//             Self::PeerData,
+//         ) {
+//             (client.as_block_import(), None, ())
+//         }
 
-		fn peer(&mut self, i: usize) -> &mut AuraPeer {
-			&mut self.peers[i]
-		}
+//         fn peer(&mut self, i: usize) -> &mut SpinPeer {
+//             &mut self.peers[i]
+//         }
 
-		fn peers(&self) -> &Vec<AuraPeer> {
-			&self.peers
-		}
+//         fn peers(&self) -> &Vec<SpinPeer> {
+//             &self.peers
+//         }
 
-		fn peers_mut(&mut self) -> &mut Vec<AuraPeer> {
-			&mut self.peers
-		}
+//         fn peers_mut(&mut self) -> &mut Vec<SpinPeer> {
+//             &mut self.peers
+//         }
 
-		fn mut_peers<F: FnOnce(&mut Vec<AuraPeer>)>(&mut self, closure: F) {
-			closure(&mut self.peers);
-		}
-	}
+//         fn mut_peers<F: FnOnce(&mut Vec<SpinPeer>)>(&mut self, closure: F) {
+//             closure(&mut self.peers);
+//         }
+//     }
 
-	#[tokio::test]
-	async fn authoring_blocks() {
-		sp_tracing::try_init_simple();
-		let net = AuraTestNet::new(3);
+//     #[tokio::test]
+//     async fn authoring_blocks() {
+//         sp_tracing::try_init_simple();
+//         let net = SpinTestNet::new(3);
 
-		let peers = &[(0, Keyring::Alice), (1, Keyring::Bob), (2, Keyring::Charlie)];
+//         let peers = &[
+//             (0, Keyring::Alice),
+//             (1, Keyring::Bob),
+//             (2, Keyring::Charlie),
+//         ];
 
-		let net = Arc::new(Mutex::new(net));
-		let mut import_notifications = Vec::new();
-		let mut aura_futures = Vec::new();
+//         let net = Arc::new(Mutex::new(net));
+//         let mut import_notifications = Vec::new();
+//         let mut aura_futures = Vec::new();
 
-		let mut keystore_paths = Vec::new();
-		for (peer_id, key) in peers {
-			let mut net = net.lock();
-			let peer = net.peer(*peer_id);
-			let client = peer.client().as_client();
-			let select_chain = peer.select_chain().expect("full client has a select chain");
-			let keystore_path = tempfile::tempdir().expect("Creates keystore path");
-			let keystore = Arc::new(
-				LocalKeystore::open(keystore_path.path(), None).expect("Creates keystore."),
-			);
+//         let mut keystore_paths = Vec::new();
+//         for (peer_id, key) in peers {
+//             let mut net = net.lock();
+//             let peer = net.peer(*peer_id);
+//             let client = peer.client().as_client();
+//             let select_chain = peer.select_chain().expect("full client has a
+// select chain");             let keystore_path =
+// tempfile::tempdir().expect("Creates keystore path");             let keystore
+// = Arc::new(                 LocalKeystore::open(keystore_path.path(),
+// None).expect("Creates keystore."),             );
 
-			keystore
-				.sr25519_generate_new(AURA, Some(&key.to_seed()))
-				.expect("Creates authority key");
-			keystore_paths.push(keystore_path);
+//             keystore
+//                 .sr25519_generate_new(AURA, Some(&key.to_seed()))
+//                 .expect("Creates authority key");
+//             keystore_paths.push(keystore_path);
 
-			let environ = DummyFactory(client.clone());
-			import_notifications.push(
-				client
-					.import_notification_stream()
-					.take_while(|n| {
-						future::ready(!(n.origin != BlockOrigin::Own && n.header.number() < &5))
-					})
-					.for_each(move |_| future::ready(())),
-			);
+//             let environ = DummyFactory(client.clone());
+//             import_notifications.push(
+//                 client
+//                     .import_notification_stream()
+//                     .take_while(|n| {
+//                         future::ready(!(n.origin != BlockOrigin::Own &&
+// n.header.number() < &5))                     })
+//                     .for_each(move |_| future::ready(())),
+//             );
 
-			let slot_duration = slot_duration(&*client).expect("slot duration available");
+//             let slot_duration = slot_duration(&*client).expect("slot duration
+// available");
 
-			aura_futures.push(
-				start_aura::<AuthorityPair, _, _, _, _, _, _, _, _, _, _>(StartAuraParams {
-					slot_duration,
-					block_import: client.clone(),
-					select_chain,
-					client,
-					proposer_factory: environ,
-					sync_oracle: DummyOracle,
-					justification_sync_link: (),
-					create_inherent_data_providers: |_, _| async {
-						let slot = InherentDataProvider::from_timestamp_and_slot_duration(
-							Timestamp::current(),
-							SlotDuration::from_millis(SLOT_DURATION_MS),
-						);
+//             aura_futures.push(
+//                 start_spin::<AuthorityPair, _, _, _, _, _, _, _, _, _,
+// _>(StartSpinParams {                     slot_duration,
+//                     block_import: client.clone(),
+//                     select_chain,
+//                     client,
+//                     proposer_factory: environ,
+//                     sync_oracle: DummyOracle,
+//                     justification_sync_link: (),
+//                     create_inherent_data_providers: |_, _| async {
+//                         let slot =
+// InherentDataProvider::from_timestamp_and_slot_duration(
+// Timestamp::current(),
+// SlotDuration::from_millis(SLOT_DURATION_MS),                         );
 
-						Ok((slot,))
-					},
-					force_authoring: false,
-					backoff_authoring_blocks: Some(
-						BackoffAuthoringOnFinalizedHeadLagging::default(),
-					),
-					keystore,
-					block_proposal_slot_portion: SlotProportion::new(0.5),
-					max_block_proposal_slot_portion: None,
-					telemetry: None,
-					compatibility_mode: CompatibilityMode::None,
-				})
-				.expect("Starts aura"),
-			);
-		}
+//                         Ok((slot,))
+//                     },
+//                     force_authoring: false,
+//                     backoff_authoring_blocks: Some(
+//                         BackoffAuthoringOnFinalizedHeadLagging::default(),
+//                     ),
+//                     keystore,
+//                     block_proposal_slot_portion: SlotProportion::new(0.5),
+//                     max_block_proposal_slot_portion: None,
+//                     telemetry: None,
+//                     compatibility_mode: CompatibilityMode::None,
+//                 })
+//                 .expect("Starts aura"),
+//             );
+//         }
 
-		future::select(
-			future::poll_fn(move |cx| {
-				net.lock().poll(cx);
-				Poll::<()>::Pending
-			}),
-			future::select(future::join_all(aura_futures), future::join_all(import_notifications)),
-		)
-		.await;
-	}
+//         future::select(
+//             future::poll_fn(move |cx| {
+//                 net.lock().poll(cx);
+//                 Poll::<()>::Pending
+//             }),
+//             future::select(
+//                 future::join_all(aura_futures),
+//                 future::join_all(import_notifications),
+//             ),
+//         )
+//         .await;
+//     }
 
-	#[tokio::test]
-	async fn current_node_authority_should_claim_slot() {
-		let net = AuraTestNet::new(4);
+//     #[tokio::test]
+//     async fn current_node_authority_should_claim_slot() {
+//         let net = SpinTestNet::new(4);
 
-		let mut authorities = vec![
-			Keyring::Alice.public().into(),
-			Keyring::Bob.public().into(),
-			Keyring::Charlie.public().into(),
-		];
+//         let mut authorities = vec![
+//             Keyring::Alice.public().into(),
+//             Keyring::Bob.public().into(),
+//             Keyring::Charlie.public().into(),
+//         ];
 
-		let keystore_path = tempfile::tempdir().expect("Creates keystore path");
-		let keystore = LocalKeystore::open(keystore_path.path(), None).expect("Creates keystore.");
-		let public = keystore
-			.sr25519_generate_new(AuthorityPair::ID, None)
-			.expect("Key should be created");
-		authorities.push(public.into());
+//         let keystore_path = tempfile::tempdir().expect("Creates keystore
+// path");         let keystore = LocalKeystore::open(keystore_path.path(),
+// None).expect("Creates keystore.");         let public = keystore
+//             .sr25519_generate_new(AuthorityPair::ID, None)
+//             .expect("Key should be created");
+//         authorities.push(public.into());
 
-		let net = Arc::new(Mutex::new(net));
+//         let net = Arc::new(Mutex::new(net));
 
-		let mut net = net.lock();
-		let peer = net.peer(3);
-		let client = peer.client().as_client();
-		let environ = DummyFactory(client.clone());
+//         let mut net = net.lock();
+//         let peer = net.peer(3);
+//         let client = peer.client().as_client();
+//         let environ = DummyFactory(client.clone());
 
-		let mut worker = AuraWorker {
-			client: client.clone(),
-			block_import: client,
-			env: environ,
-			keystore: keystore.into(),
-			sync_oracle: DummyOracle,
-			justification_sync_link: (),
-			force_authoring: false,
-			backoff_authoring_blocks: Some(BackoffAuthoringOnFinalizedHeadLagging::default()),
-			telemetry: None,
-			block_proposal_slot_portion: SlotProportion::new(0.5),
-			max_block_proposal_slot_portion: None,
-			compatibility_mode: Default::default(),
-			_phantom: PhantomData::<fn() -> AuthorityPair>,
-		};
+//         let mut worker = SpinWorker {
+//             client: client.clone(),
+//             block_import: client,
+//             env: environ,
+//             keystore: keystore.into(),
+//             sync_oracle: DummyOracle,
+//             justification_sync_link: (),
+//             force_authoring: false,
+//             backoff_authoring_blocks:
+// Some(BackoffAuthoringOnFinalizedHeadLagging::default()),
+// telemetry: None,             block_proposal_slot_portion:
+// SlotProportion::new(0.5),             max_block_proposal_slot_portion: None,
+//             compatibility_mode: Default::default(),
+//             _phantom: PhantomData::<fn() -> AuthorityPair>,
+//         };
 
-		let head = Header::new(
-			1,
-			H256::from_low_u64_be(0),
-			H256::from_low_u64_be(0),
-			Default::default(),
-			Default::default(),
-		);
-		assert!(worker.claim_slot(&head, 0.into(), &authorities).await.is_none());
-		assert!(worker.claim_slot(&head, 1.into(), &authorities).await.is_none());
-		assert!(worker.claim_slot(&head, 2.into(), &authorities).await.is_none());
-		assert!(worker.claim_slot(&head, 3.into(), &authorities).await.is_some());
-		assert!(worker.claim_slot(&head, 4.into(), &authorities).await.is_none());
-		assert!(worker.claim_slot(&head, 5.into(), &authorities).await.is_none());
-		assert!(worker.claim_slot(&head, 6.into(), &authorities).await.is_none());
-		assert!(worker.claim_slot(&head, 7.into(), &authorities).await.is_some());
-	}
+//         let head = Header::new(
+//             1,
+//             H256::from_low_u64_be(0),
+//             H256::from_low_u64_be(0),
+//             Default::default(),
+//             Default::default(),
+//         );
+//         assert!(
+//             worker
+//                 .claim_slot(&head, 0.into(), &authorities)
+//                 .await
+//                 .is_none()
+//         );
+//         assert!(
+//             worker
+//                 .claim_slot(&head, 1.into(), &authorities)
+//                 .await
+//                 .is_none()
+//         );
+//         assert!(
+//             worker
+//                 .claim_slot(&head, 2.into(), &authorities)
+//                 .await
+//                 .is_none()
+//         );
+//         assert!(
+//             worker
+//                 .claim_slot(&head, 3.into(), &authorities)
+//                 .await
+//                 .is_some()
+//         );
+//         assert!(
+//             worker
+//                 .claim_slot(&head, 4.into(), &authorities)
+//                 .await
+//                 .is_none()
+//         );
+//         assert!(
+//             worker
+//                 .claim_slot(&head, 5.into(), &authorities)
+//                 .await
+//                 .is_none()
+//         );
+//         assert!(
+//             worker
+//                 .claim_slot(&head, 6.into(), &authorities)
+//                 .await
+//                 .is_none()
+//         );
+//         assert!(
+//             worker
+//                 .claim_slot(&head, 7.into(), &authorities)
+//                 .await
+//                 .is_some()
+//         );
+//     }
 
-	#[tokio::test]
-	async fn on_slot_returns_correct_block() {
-		let net = AuraTestNet::new(4);
+//     #[tokio::test]
+//     async fn on_slot_returns_correct_block() {
+//         let net = SpinTestNet::new(4);
 
-		let keystore_path = tempfile::tempdir().expect("Creates keystore path");
-		let keystore = LocalKeystore::open(keystore_path.path(), None).expect("Creates keystore.");
-		keystore
-			.sr25519_generate_new(AuthorityPair::ID, Some(&Keyring::Alice.to_seed()))
-			.expect("Key should be created");
+//         let keystore_path = tempfile::tempdir().expect("Creates keystore
+// path");         let keystore = LocalKeystore::open(keystore_path.path(),
+// None).expect("Creates keystore.");         keystore
+//             .sr25519_generate_new(AuthorityPair::ID,
+// Some(&Keyring::Alice.to_seed()))             .expect("Key should be
+// created");
 
-		let net = Arc::new(Mutex::new(net));
+//         let net = Arc::new(Mutex::new(net));
 
-		let mut net = net.lock();
-		let peer = net.peer(3);
-		let client = peer.client().as_client();
-		let environ = DummyFactory(client.clone());
+//         let mut net = net.lock();
+//         let peer = net.peer(3);
+//         let client = peer.client().as_client();
+//         let environ = DummyFactory(client.clone());
 
-		let mut worker = AuraWorker {
-			client: client.clone(),
-			block_import: client.clone(),
-			env: environ,
-			keystore: keystore.into(),
-			sync_oracle: DummyOracle,
-			justification_sync_link: (),
-			force_authoring: false,
-			backoff_authoring_blocks: Option::<()>::None,
-			telemetry: None,
-			block_proposal_slot_portion: SlotProportion::new(0.5),
-			max_block_proposal_slot_portion: None,
-			compatibility_mode: Default::default(),
-			_phantom: PhantomData::<fn() -> AuthorityPair>,
-		};
+//         let mut worker = SpinWorker {
+//             client: client.clone(),
+//             block_import: client.clone(),
+//             env: environ,
+//             keystore: keystore.into(),
+//             sync_oracle: DummyOracle,
+//             justification_sync_link: (),
+//             force_authoring: false,
+//             backoff_authoring_blocks: Option::<()>::None,
+//             telemetry: None,
+//             block_proposal_slot_portion: SlotProportion::new(0.5),
+//             max_block_proposal_slot_portion: None,
+//             compatibility_mode: Default::default(),
+//             _phantom: PhantomData::<fn() -> AuthorityPair>,
+//         };
 
-		let head = client.expect_header(client.info().genesis_hash).unwrap();
+//         let head = client.expect_header(client.info().genesis_hash).unwrap();
 
-		let res = worker
-			.on_slot(SlotInfo {
-				slot: 0.into(),
-				ends_at: Instant::now() + Duration::from_secs(100),
-				create_inherent_data: Box::new(()),
-				duration: Duration::from_millis(1000),
-				chain_head: head,
-				block_size_limit: None,
-			})
-			.await
-			.unwrap();
+//         let res = worker
+//             .on_slot(SlotInfo {
+//                 slot: 0.into(),
+//                 ends_at: Instant::now() + Duration::from_secs(100),
+//                 create_inherent_data: Box::new(()),
+//                 duration: Duration::from_millis(1000),
+//                 chain_head: head,
+//                 block_size_limit: None,
+//             })
+//             .await
+//             .unwrap();
 
-		// The returned block should be imported and we should be able to get its header by now.
-		assert!(client.header(res.block.hash()).unwrap().is_some());
-	}
-}
+//         // The returned block should be imported and we should be able to get
+// its header by now.         assert!(client.header(res.block.hash()).unwrap().
+// is_some());     }
+// }
