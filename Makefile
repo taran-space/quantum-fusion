@@ -1,0 +1,47 @@
+GUEST_RUST_FLAGS="-C relocation-model=pie -C link-arg=--emit-relocs -C link-arg=--unique --remap-path-prefix=$(pwd)= --remap-path-prefix=$HOME=~"
+
+tools: chain-spec-builder
+
+chain-spec-builder:
+	cargo install --git https://github.com/paritytech/polkadot-sdk --force staging-chain-spec-builder
+
+qf-run: qf-node-release
+	output/qf-node --dev --tmp --rpc-cors all
+
+qf-run-wasm: qf-node-release
+	output/qf-node --dev --tmp --rpc-cors all --wasm-runtime-overrides output
+
+qf-node-release: qf-runtime
+	cargo build -p qf-node --release
+	mkdir -p output
+	cp target/release/qf-node output/qf-node
+
+qf-node: qf-runtime
+	cargo build -p qf-node
+	mkdir -p output
+	cp target/debug/qf-node output/qf-node
+
+qf-runtime:
+	cargo build -p qf-runtime --release
+	mkdir -p output
+	cp target/release/wbuild/qf-runtime/qf_runtime.* output
+
+fmt:
+	cargo +nightly fmt --all
+
+check-wasm:
+	SKIP_WASM_BUILD= cargo check --no-default-features --target=wasm32-unknown-unknown -p qf-runtime
+
+check: check-wasm
+	SKIP_WASM_BUILD= cargo check
+
+clippy:
+	SKIP_WASM_BUILD= cargo clippy -- -D warnings
+
+qf-test:
+	SKIP_WASM_BUILD= cargo test
+
+qf-chainspec: qf-runtime
+	chain-spec-builder -c output/qf-chainspec.json create -n qf-runtime -i qf-runtime -r ./output/qf_runtime.wasm -s default
+	cat output/qf-chainspec.json | jq '.properties = {}' > output/qf-chainspec.json.tmp
+	mv output/qf-chainspec.json.tmp output/qf-chainspec.json

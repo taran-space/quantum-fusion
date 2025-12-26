@@ -1,0 +1,188 @@
+[workspace.package]
+authors = ["QF Network <admin@qfnetwork.xyz>"]
+edition = "2021"
+homepage = "https://qfnetwork.xyz/"
+license = ""
+repository = "https://github.com/QuantumFusion-network"
+
+[workspace]
+resolver = "2"
+
+members = [
+	"client/*",
+	"node",
+	"pallets/*",
+	"parachain/node",
+	"primitives/*",
+	"runtimes/*",
+]
+
+exclude = ["runtimes/qf-testnet-runtime"]
+
+[workspace.dependencies]
+async-trait = { version = "0.1.88" }
+clap = { version = "4.5.13" }
+codec = { version = "3.7.5", default-features = false, package = "parity-scale-codec" }
+color-print = { version = "0.3.4" }
+docify = { version = "0.2.9" }
+env_logger = { version = "0.11.2" }
+futures = { version = "0.3.31" }
+hex-literal = { version = "0.4.1", default-features = false }
+image = { version = "0.24.7", default-features = false }
+jsonrpsee = { version = "0.24.3" }
+libc = "0.2.155"
+libsecp256k1 = { version = "0.7.0", default-features = false }
+log = { version = "0.4.22", default-features = false }
+parking_lot = { version = "0.12.1", default-features = false }
+paste = { version = "1.0.15", default-features = false }
+rustc-hex = { version = "2.1.0", default-features = false }
+ruzstd = { version = "0.5.0", default-features = false }
+scale-info = { version = "2.11.6", default-features = false }
+schnellru = { version = "0.2.3" }
+serde = { version = "1.0.214", default-features = false }
+serde_json = { version = "1.0.132", default-features = false }
+smallvec = { version = "1.11.0", default-features = false }
+tempfile = { version = "3.8.1" }
+thiserror = { version = "1.0.64" }
+tokio = { version = "1.45.0", default-features = false }
+tracing = { version = "0.1.37", default-features = false }
+tracing-subscriber = { version = "0.3.18", features = ["env-filter"] }
+
+# Polkadot SDK
+cumulus-pallet-parachain-system = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+cumulus-primitives-aura = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+finality-grandpa = { version = "0.16.3", default-features = false }
+frame = { package = "polkadot-sdk-frame", tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-benchmarking = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-benchmarking-cli = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-election-provider-support = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-executive = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-metadata-hash-extension = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-support = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-system = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-system-benchmarking = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-system-rpc-runtime-api = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+frame-try-runtime = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-assets = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-aura = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-authorship = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-balances = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-grandpa = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-multisig = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-revive = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-session = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-staking = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-staking-reward-curve = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-staking-runtime-api = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-sudo = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-template = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-timestamp = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-transaction-payment = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-transaction-payment-rpc = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-transaction-payment-rpc-runtime-api = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-utility = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+pallet-vesting = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+polkadot-parachain-primitives = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+polkadot-sdk = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+prometheus-endpoint = { package = "substrate-prometheus-endpoint", tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-basic-authorship = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-block-builder = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-chain-spec = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-cli = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-client-api = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-consensus = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-consensus-grandpa = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-consensus-grandpa-rpc = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-consensus-slots = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-executor = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-keystore = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-network = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-network-types = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-offchain = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-rpc = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-rpc-api = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-serde-json = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-service = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-telemetry = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-tracing = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-transaction-pool = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sc-transaction-pool-api = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-api = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-application-crypto = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-block-builder = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-blockchain = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-consensus = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-consensus-grandpa = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-consensus-slots = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-core = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-genesis-builder = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-inherents = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-io = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-keyring = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-keystore = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-offchain = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-runtime = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-session = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-staking = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-std = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-storage = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-timestamp = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-tracing = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-transaction-pool = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-trie = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-version = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+sp-version-proc-macro = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+substrate-build-script-utils = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+substrate-frame-rpc-system = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+substrate-test-runtime-client = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+substrate-wasm-builder = { tag = "polkadot-stable2509-2", git = "https://github.com/paritytech/polkadot-sdk.git", default-features = false }
+
+# Local
+pallet-claims = { path = "pallets/claim", default-features = false }
+pallet-spin = { path = "pallets/spin", default-features = false }
+pallet-spin-anchoring = { path = "pallets/spin-anchoring", default-features = false }
+pallet-spin-polkadot = { path = "pallets/spin-polkadot", default-features = false }
+qf-parachain-runtime = { path = "runtimes/parachain", default-features = false }
+qf-runtime = { path = "runtimes/qf-runtime", default-features = false }
+qfc-consensus-spin = { path = "client/consensus-spin", default-features = false }
+qfp-consensus-spin = { path = "primitives/consensus-spin", default-features = false }
+
+[workspace.lints.rust]
+suspicious_double_ref_op = { level = "allow", priority = 2 }
+unexpected_cfgs = { level = "warn", check-cfg = [
+	'cfg(build_opt_level, values("3"))',
+	'cfg(build_profile, values("debug", "release"))',
+	'cfg(enable_alloc_error_handler)',
+	'cfg(fuzzing)',
+] }
+
+[workspace.lints.clippy]
+all = { level = "allow", priority = 0 }
+bind_instead_of_map = { level = "allow", priority = 2 }              # stylistic
+borrowed-box = { level = "allow", priority = 2 }                     # Reasonable to fix this one
+complexity = { level = "warn", priority = 1 }
+correctness = { level = "warn", priority = 1 }
+default_constructed_unit_structs = { level = "allow", priority = 2 } # stylistic
+derivable_impls = { level = "allow", priority = 2 }                  # false positives
+eq_op = { level = "allow", priority = 2 }                            # In tests we test equality.
+erasing_op = { level = "allow", priority = 2 }                       # E.g. 0 * DOLLARS
+extra-unused-type-parameters = { level = "allow", priority = 2 }     # stylistic
+identity-op = { level = "allow", priority = 2 }                      # One case where we do 0 +
+if-same-then-else = { level = "allow", priority = 2 }
+needless-lifetimes = { level = "allow", priority = 2 }               # generated code
+needless_option_as_deref = { level = "allow", priority = 2 }         # false positives
+nonminimal-bool = { level = "allow", priority = 2 }                  # maybe
+option-map-unit-fn = { level = "allow", priority = 2 }               # stylistic
+stable_sort_primitive = { level = "allow", priority = 2 }            # prefer stable sort
+too-many-arguments = { level = "allow", priority = 2 }               # (Turning this on would lead to)
+type_complexity = { level = "allow", priority = 2 }                  # raison d'etre
+unit_arg = { level = "allow", priority = 2 }                         # stylistic
+unnecessary_cast = { level = "allow", priority = 2 }                 # Types may change
+useless_conversion = { level = "allow", priority = 2 }               # Types may change
+while_immutable_condition = { level = "allow", priority = 2 }        # false positives
+zero-prefixed-literal = { level = "allow", priority = 2 }            # 00_1000_000
+
+[profile.release]
+# runtime requires unwinding.
+panic = "unwind"
+opt-level = 3
