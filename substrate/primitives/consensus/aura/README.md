@@ -1,3 +1,1 @@
-Primitives for Aura.
-
-License: Apache-2.0
+Primitives for SPIN.

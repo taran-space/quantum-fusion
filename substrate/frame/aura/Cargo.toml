@@ -1,12 +1,12 @@
 [package]
-name = "pallet-aura"
-version = "27.0.0"
+name = "pallet-spin"
+version = "0.0.1"
 authors.workspace = true
 edition.workspace = true
 license = "Apache-2.0"
 homepage.workspace = true
 repository.workspace = true
-description = "FRAME AURA consensus pallet"
+description = "SPIN consensus pallet"
 readme = "README.md"
 
 [lints]
@@ -23,7 +23,7 @@ log = { workspace = true }
 pallet-timestamp = { workspace = true }
 scale-info = { features = ["derive"], workspace = true }
 sp-application-crypto = { workspace = true }
-sp-consensus-aura = { workspace = true }
+qfp-consensus-spin = { workspace = true }
 sp-runtime = { workspace = true }
 
 [dev-dependencies]
@@ -38,9 +38,9 @@ std = [
 	"frame-system/std",
 	"log/std",
 	"pallet-timestamp/std",
+	"qfp-consensus-spin/std",
 	"scale-info/std",
 	"sp-application-crypto/std",
-	"sp-consensus-aura/std",
 	"sp-core/std",
 	"sp-io/std",
 	"sp-runtime/std",
