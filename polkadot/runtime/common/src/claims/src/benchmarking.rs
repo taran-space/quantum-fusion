@@ -18,7 +18,7 @@
 
 #[cfg(feature = "runtime-benchmarks")]
 use super::*;
-use crate::claims::Call;
+use crate::Call;
 use frame_benchmarking::v2::*;
 use frame_support::{
 	dispatch::{DispatchInfo, GetDispatchInfo},
@@ -310,9 +310,5 @@ mod benchmarks {
 		Ok(())
 	}
 
-	impl_benchmark_test_suite!(
-		Pallet,
-		crate::claims::mock::new_test_ext(),
-		crate::claims::mock::Test,
-	);
+	impl_benchmark_test_suite!(Pallet, crate::mock::new_test_ext(), crate::mock::Test,);
 }
